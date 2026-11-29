@@ -129,3 +129,7 @@ ATLauncher has no plugin system, so this behaves like a well-mannered plugin ins
   retried with Windows' `curl.exe`. That still verifies the certificate against the Windows store.
 - **The validator** compiles [ATLauncher](https://github.com/ATLauncher/ATLauncher) (GPL-3.0) locally. ATLauncher's
   code is not included in this repository.
+
+## License
+
+MIT, see [LICENSE](LICENSE). The optional validator builds ATLauncher (GPL-3.0) locally; none of its code is in this repository.

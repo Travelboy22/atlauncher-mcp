@@ -1,0 +1,14 @@
+# Python
+__pycache__/
+*.pyc
+
+# Built validator and its machine-specific classpath (rebuild with --setup-validator)
+validator/*.class
+validator/classpath.txt
+
+# ATLauncher source checkout used by the validator
+vendor/
+
+# Local scratch
+*.log
+.env

@@ -1,0 +1,1 @@
+"""ATLauncher modpack MCP package."""

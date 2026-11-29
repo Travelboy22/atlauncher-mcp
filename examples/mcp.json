@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "atlauncher-modpack": {
+      "command": "python",
+      "args": ["-I", "C:/path/to/atlauncher-mcp/atl_modpack_mcp.py"],
+      "env": {
+        "ATL_DIR": "C:/Games/ATLauncher",
+        "ATL_JDK": "C:/Program Files/Eclipse Adoptium/jdk-21",
+        "MC_TESTBRIDGE_DIR": "C:/path/to/testbridge"
+      }
+    }
+  }
+}

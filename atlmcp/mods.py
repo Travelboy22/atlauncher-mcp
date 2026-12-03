@@ -435,8 +435,14 @@ def check(a):
             dp = d.get("project_id")
             if dp and d.get("dependency_type") == "incompatible" and dp in by_pid and not by_pid[dp].get("disabled"):
                 issues.append({"mod": e.get("name"), "issue": "incompatible with " + (by_pid[dp].get("name") or dp)})
-    # dependencies declared inside the jars themselves (works for CurseForge mods too)
+    # dependencies declared inside the jars themselves (works for CurseForge mods too), with version ranges
     provided, required, loaders_seen = set(mr.BUILTIN_IDS.get(loader, {"minecraft", "java"})), [], {}
+    versions = {"minecraft": [(mc, "Minecraft", False)]}  # mod id -> [(version, where, bundled)]
+    lver = inst_target(data)[2]
+    if lver and loader in ("forge", "neoforge"):
+        versions[loader] = [(lver, loader, False)]
+    if lver and loader in ("fabric", "quilt"):
+        versions["fabricloader" if loader == "fabric" else "quilt_loader"] = [(lver, loader, False)]
     if a.get("jars", True):
         mods_dir = folder / "mods"
         for f in sorted(mods_dir.iterdir()) if mods_dir.exists() else []:
@@ -448,6 +454,8 @@ def check(a):
             for m in meta["mods"]:
                 if m.get("id"):
                     provided.add(m["id"])
+                    if m.get("version") and not m.get("provided"):
+                        versions.setdefault(m["id"], []).append((m["version"], f.name, bool(m.get("bundled"))))
             for r in meta["requires"]:
                 required.append((f.name, r))
             if meta.get("loaders"):
@@ -462,11 +470,40 @@ def check(a):
             provided |= {p.replace("_", "-") for p in provided}
         if "fabric-api" in provided or any(p.startswith("fabric-") for p in provided):
             provided.add("fabric")
+
+        def effective(mod_id):
+            """The copy that actually loads: a standalone jar wins over bundled copies; else the newest bundled one."""
+            cands = versions.get(mod_id) or versions.get(mod_id.replace("-", "_")) or []
+            top = [c for c in cands if not c[2]]
+            pool = top or cands
+            if not pool:
+                return None
+            best = pool[0]
+            for c in pool[1:]:
+                if (mr.vcmp if loader in ("fabric", "quilt") else mr.maven_cmp)(c[0], best[0]) > 0:
+                    best = c
+            return best
+
         for fname, r in required:
             rid = r.get("id")
-            if rid and rid not in provided and rid.replace("-", "_") not in provided                     and not (r.get("side") or "BOTH").upper() == "SERVER":
+            if not rid or (r.get("side") or "BOTH").upper() == "SERVER":
+                continue
+            if rid not in provided and rid.replace("-", "_") not in provided:
                 issues.append({"mod": fname, "issue": f"requires mod id '{rid}' ({r.get('versionRange') or 'any'}), "
                                                       "which no jar in mods/ provides"})
+                continue
+            if connector and r.get("style") == "fabric":
+                continue  # Connector remaps Fabric dependency versions; don't second-guess it
+            eff = effective(rid)
+            if eff and r.get("versionRange") not in (None, "", "*"):
+                ok = mr.satisfies(eff[0], r["versionRange"], r.get("style", "maven"))
+                if ok is False:
+                    where = f" (bundled inside {eff[1]})" if eff[2] else f" ({eff[1]})" if eff[1] not in ("Minecraft", loader) else ""
+                    issue = {"mod": fname, "issue": f"'{r.get('by') or fname}' requires {rid} {r['versionRange']}, "
+                                                    f"but the version that loads is {eff[0]}{where}"}
+                    if rid == "minecraft":  # many mods declare narrow Minecraft ranges that the loader still accepts
+                        issue["severity"] = "warning"
+                    issues.append(issue)
         for f in ([] if connector and loader in ("forge", "neoforge") else loaders_seen.get("wrong", [])):
             issues.append({"mod": f, "issue": f"jar is for another loader (instance uses {loader})"})
     listed = {(TYPE_DIRS.get(e.get("type", "mods")), e.get("file")) for e in entries}

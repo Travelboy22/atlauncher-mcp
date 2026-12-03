@@ -480,6 +480,35 @@ def logs(a):
     return {"file": name, "lines": len(lines), "tail": "\n".join(lines[-n:])}
 
 
+def fml_failures(text):
+    """Pull the 'Mod file / Failure message' blocks out of a Forge/NeoForge loading crash report."""
+    out = []
+    for m in re.finditer(r"^-- Mod loading issue for: (.+?) --\n(.*?)(?=^-- |\Z)", text, re.M | re.S):
+        body = m.group(2)
+        f = re.search(r"^\s*Mod file: (.*)$", body, re.M)
+        msg = re.search(r"^\s*Failure message: (.*?)(?=^\s*Mod version:|^\s*Mod issues URL:|^\s*Exception message:|\Z)", body, re.M | re.S)
+        exc = re.search(r"^\s*Exception message: (.*)$", body, re.M)
+        item = {"mod": m.group(1).strip(),
+                "file": f.group(1).strip().rsplit("/", 1)[-1] if f else None,
+                "message": "; ".join(l.strip() for l in msg.group(1).splitlines() if l.strip()) if msg else None}
+        if exc and "No associated exception" not in exc.group(1):
+            item["exception"] = exc.group(1).strip()[:300]
+        out.append(item)
+    return out
+
+
+def log_dependency_failures(lines):
+    """The 'Missing or unsupported mandatory dependencies' block from latest.log."""
+    out = []
+    for i, l in enumerate(lines):
+        if "Missing or unsupported mandatory dependencies" in l:
+            for nxt in lines[i + 1:i + 60]:
+                if not nxt.startswith(("	", " ")) or not nxt.strip():
+                    break
+                out.append(nxt.strip())
+    return list(dict.fromkeys(out))[:40]
+
+
 def crash_reports(a):
     folder, _ = load_instance(a["instance"])
     d = folder / "crash-reports"
@@ -494,7 +523,9 @@ def crash_reports(a):
     exc = re.search(r"^Description: .*?\n\n(.+?)\n\n", text, re.S)
     suspects = re.findall(r"Suspected Mods?: (.*)", text) + re.findall(r"^\s+Mod File: (.*)$", text, re.M)[:5]
     mixin = re.findall(r"(?:mixin|Mixin).{0,40}?([a-z0-9_]+\.mixins\.json)", text)
-    return {"file": p.name, "time": time.strftime("%Y-%m-%d %H:%M", time.localtime(p.stat().st_mtime)),
+    fml = fml_failures(text)
+    res = {"fmlFailures": fml} if fml else {}
+    return {**res, "file": p.name, "time": time.strftime("%Y-%m-%d %H:%M", time.localtime(p.stat().st_mtime)),
             "description": desc.group(1) if desc else None, "exception": (exc.group(1) if exc else "")[:3000],
             "suspects": suspects, "mixinConfigs": sorted(set(mixin))[:10], "count": len(files),
             "text": text[: int(a.get("max_chars", 0))] if a.get("max_chars") else None}

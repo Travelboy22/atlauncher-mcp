@@ -11,7 +11,7 @@ import uuid
 import zipfile
 from pathlib import Path
 
-from . import core, instances
+from . import core, files, instances
 from .core import ATL_DIR, inst_target, load_instance, read_json
 
 IGNORED = {"--clientId", "${clientid}", "--xuid", "${auth_xuid}"}
@@ -305,12 +305,18 @@ def _failure_info(folder, since):
         p = max(new, key=lambda x: x.stat().st_mtime)
         text = p.read_text(encoding="utf-8", errors="replace")
         d = re.search(r"^Description: (.*)$", text, re.M)
+        fml = files.fml_failures(text)
+        if fml:
+            out["fmlFailures"] = fml
         out["crashReport"] = p.name
         out["description"] = d.group(1) if d else None
         out["excerpt"] = text[:2500]
     log = folder / "logs" / "latest.log"
     if log.exists():
         lines = log.read_text(encoding="utf-8", errors="replace").splitlines()
+        deps = files.log_dependency_failures(lines)
+        if deps:
+            out = {"missingDependencies": deps, **out}
         errs = [l for l in lines if re.search(r"/ERROR\]|/FATAL\]|Exception|Missing or unsupported", l)]
         out["logErrors"] = errs[-25:]
     cl = folder / "logs" / "claude-launch.log"

@@ -114,6 +114,7 @@ def download(url, dest, sha1=None, size=None):
         return False
     dest.parent.mkdir(parents=True, exist_ok=True)
     tmp = dest.with_name(dest.name + ".part")
+    url = safe_url(url)
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     h = hashlib.sha1()
     for attempt in range(3):
@@ -140,6 +141,13 @@ def download(url, dest, sha1=None, size=None):
         raise IOError(f"SHA-1 mismatch for {dest.name}")
     os.replace(tmp, dest)
     return True
+
+
+def safe_url(url):
+    """Percent-encode characters such as spaces that some pack files have in their download URLs."""
+    parts = urllib.parse.urlsplit(url)
+    path = urllib.parse.quote(urllib.parse.unquote(parts.path), safe="/:@!$&'()*+,;=-._~")
+    return urllib.parse.urlunsplit((parts.scheme, parts.netloc, path, parts.query, parts.fragment))
 
 
 def file_sha1(p):
@@ -305,3 +313,44 @@ def dir_size(p):
             except OSError:
                 pass
     return total
+
+
+# ------------------------------------------------------------------ parallel downloads
+
+def download_many(items, workers=8):
+    """items: dicts with url, dest, and optionally sha1 / md5. Returns a list of failures."""
+    import concurrent.futures
+
+    def one(it):
+        dest = Path(it["dest"])
+        if dest.exists() and ((it.get("sha1") and file_sha1(dest) == it["sha1"]) or
+                              (it.get("md5") and file_md5(dest) == it["md5"])):
+            return None
+        try:
+            download(it["url"], dest, it.get("sha1"))
+            if it.get("md5") and file_md5(dest) != it["md5"]:
+                dest.unlink(missing_ok=True)
+                return {"file": str(dest), "error": "MD5 mismatch"}
+        except Exception as e:
+            return {"file": str(dest), "url": it["url"], "error": f"{type(e).__name__}: {e}"}
+        return None
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as ex:
+        return [r for r in ex.map(one, items) if r]
+
+
+def file_md5(p):
+    h = hashlib.md5()
+    with open(p, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 16), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def update_marker(folder, **kv):
+    """Merge keys into the tool's marker file (e.g. where a pack came from, for updates)."""
+    p = Path(folder) / MARKER
+    m = read_json(p) if p.exists() else {"createdBy": "claude-modpack-tool"}
+    m.update(kv)
+    p.write_text(json.dumps(m, indent=1), encoding="utf-8")
+    return m

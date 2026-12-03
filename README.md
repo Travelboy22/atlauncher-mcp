@@ -71,26 +71,34 @@ ATLauncher has no plugin system, so this behaves like a well-mannered plugin ins
 | `ATL_SOURCE` | `vendor\ATLauncher` | ATLauncher source checkout used by the validator |
 | `ATL_JDK` | `JAVA_HOME` | JDK for building the validator (Java for launching is found automatically) |
 | `MC_TESTBRIDGE_DIR` | unset | Optional test bridge: `dist\` with bridge jars, `mcp\minecraft_mcp.py` |
+| `CURSEFORGE_API_KEY` | unset | Your own CurseForge API key (free at console.curseforge.com) for CurseForge search, mods and packs |
 | `MODRINTH_API` | `https://api.modrinth.com/v2` | Modrinth API base URL |
 
-## Tools (47)
+## Tools (66)
+
+**Find content anywhere ATLauncher can**
+- `atl_search`: one search across Modrinth, CurseForge (with your key), FTB, Technic and ATLauncher's own packs, for
+  modpacks, mods, resource packs or shaders.
+- `atl_pack_versions`: a pack's versions with their Minecraft and loader versions.
+- `mr_search`, `mr_project`, `mr_versions`: Modrinth details.
+
+**Modpacks**
+- `atl_install_pack`: install from Modrinth, FTB, ATLauncher, CurseForge (with your key), or a local `.mrpack`,
+  CurseForge zip or MultiMC/Prism zip.
+- `atl_check_pack_update`, `atl_update_pack`: update keeps worlds, options, the server list, maps and mods you added;
+  the old version goes to the trash folder.
+- `atl_export_mrpack`, `atl_export_curseforge`, `atl_export_multimc`.
 
 **Instances**
 - `atl_list_instances`, `atl_instance_info`, `atl_templates`.
 - `atl_create_instance`: any Minecraft version with vanilla, Fabric, Quilt, Forge or NeoForge.
-- `atl_clone_instance`.
-- `atl_set_instance`: memory, Java, name, quick play and more.
-- `atl_set_icon`.
+- `atl_clone_instance`, `atl_set_instance` (memory, Java, name, quick play and more), `atl_set_icon`.
 - `atl_delete_instance` (to trash), `atl_backup_instance`, `atl_restore_backup`.
 - `atl_change_loader_version`, `atl_repair_files`.
 
-**Modrinth**
-- `mr_search`: mods, resource packs, shaders, datapacks and modpacks.
-- `mr_project`, `mr_versions`.
-
 **Mods**
-- `atl_add_mods`: version matching for the instance, required dependencies, incompatibility checks and SHA-1
-  verified downloads.
+- `atl_add_mods`: Modrinth, with version matching, required dependencies, incompatibility checks and verified downloads.
+- `atl_add_curseforge_mods`: the same for CurseForge (with your key).
 - `atl_add_files`: local jars or URLs.
 - `atl_add_datapack`, `atl_remove_mod`, `atl_set_mod_enabled`, `atl_mod_info`.
 - `atl_identify`: Modrinth details by file hash.
@@ -109,16 +117,25 @@ ATLauncher has no plugin system, so this behaves like a well-mannered plugin ins
 - `atl_logs`: tail, grep or errors only.
 - `atl_crash_report`: summarized.
 
+**Servers (ATLauncher's Servers tab)**
+- `atl_list_servers`.
+- `atl_create_server`: from an instance (its loader, server-side mods and configs) or a version/loader.
+- `atl_server_eula`: only after the user agrees to the Minecraft EULA.
+- `atl_start_server`, `atl_server_command`, `atl_stop_server`, `atl_server_files`.
+
 **Launching**
 - `atl_launch_offline`: offline test launch, with no account.
 - `atl_test_run`: launch, title screen, create and load a world, screenshot, errors, clean stop.
 - `atl_launch_status`, `atl_stop`.
 - `atl_launch_atlauncher`: the real ATLauncher with its selected account.
 
-**Packs and the launcher**
-- `atl_install_mrpack`, `atl_export_mrpack`.
-- `atl_launcher_settings`: account and identity fields are never shown or changed.
+**Launcher**
+- `atl_runtimes`: list or install Mojang Java runtimes.
+- `atl_open_folder`, `atl_clear_logs`, `atl_network_check`, `atl_launcher_settings`.
 - `atl_validate`, `atl_compat`.
+
+Not covered on purpose: accounts and logins (they stay in ATLauncher), and Technic pack installs (mostly pre-1.13 Forge
+with no headless installer; `atl_launch_atlauncher` opens ATLauncher for those).
 
 ## Notes
 

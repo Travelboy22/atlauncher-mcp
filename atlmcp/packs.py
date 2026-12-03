@@ -143,6 +143,9 @@ def install_mrpack(a):
         l["modrinthManifest"] = index
         l["vanillaInstance"] = False
     save_instance(folder, data)
+    if mp_project:
+        core.update_marker(folder, pack={"source": "modrinth", "id": mp_project["id"], "version": mp_version["id"],
+                                         "versionName": mp_version["version_number"]})
     return {"installed": l["name"], "folder": str(folder), "minecraft": mc, "loader": loader, "loaderVersion": lver,
             "files": len(by_hash), "skippedServerOnly": skipped[:20], "launchData": {k: created.get(k) for k in ("template", "builtFrom")}}
 
@@ -260,3 +263,165 @@ def compat(a):
         out["advice"] = ("The installed ATLauncher and the validator's source differ; run atl_compat refresh=true so the "
                          "format check uses the current ATLauncher code.")
     return out
+
+
+# ------------------------------------------------------------------ more export formats
+
+def export_curseforge(a):
+    """CurseForge modpack zip: manifest.json (mods known to CurseForge as references) + overrides (everything else)."""
+    folder, data = load_instance(a["instance"])
+    mc, loader, lver = inst_target(data)
+    out = Path(a.get("output") or (ATL_DIR / "exports" / f"{folder.name}-{a.get('version', '1.0.0')}-curseforge.zip"))
+    out.parent.mkdir(parents=True, exist_ok=True)
+    files, bundled = [], []
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+        for e in mod_entries(data):
+            if e.get("disabled"):
+                continue
+            local = core.entry_path(folder, e)
+            rel = f"{TYPE_DIRS.get(e.get('type', 'mods'))}/{e['file']}"
+            if e.get("curseForgeProjectId") and e.get("curseForgeFileId"):
+                files.append({"projectID": int(e["curseForgeProjectId"]), "fileID": int(e["curseForgeFileId"]), "required": True})
+            elif local.exists():
+                z.write(local, "overrides/" + rel)
+                bundled.append(rel)
+        for sub in a.get("include", ["config", "defaultconfigs", "kubejs", "resourcepacks", "shaderpacks", "global_packs"]):
+            base = folder / sub
+            for p in (base.rglob("*") if base.exists() else []):
+                rel = p.relative_to(folder).as_posix()
+                if p.is_file() and rel not in bundled and not any(
+                        rel == f"{TYPE_DIRS.get(e.get('type', 'mods'))}/{e['file']}" for e in mod_entries(data) if e.get("curseForgeProjectId")):
+                    z.write(p, "overrides/" + rel)
+        loaders = [{"id": f"{loader}-{lver}", "primary": True}] if loader in ("forge", "neoforge", "fabric", "quilt") and lver else []
+        z.writestr("manifest.json", json.dumps({
+            "minecraft": {"version": mc, "modLoaders": loaders}, "manifestType": "minecraftModpack", "manifestVersion": 1,
+            "name": data["launcher"]["name"], "version": a.get("version", "1.0.0"), "author": a.get("author", ""),
+            "files": files, "overrides": "overrides"}, indent=1))
+    return {"output": str(out), "curseforgeMods": len(files), "bundledJars": bundled,
+            "note": "bundled jars are included directly; only share packs whose mod licenses allow it"}
+
+
+MMC_UID = {"forge": "net.minecraftforge", "neoforge": "net.neoforged", "fabric": "net.fabricmc.fabric-loader",
+           "quilt": "org.quiltmc.quilt-loader"}
+
+
+def export_multimc(a):
+    """MultiMC / Prism Launcher instance zip (instance.cfg, mmc-pack.json, .minecraft)."""
+    folder, data = load_instance(a["instance"])
+    mc, loader, lver = inst_target(data)
+    out = Path(a.get("output") or (ATL_DIR / "exports" / f"{folder.name}-multimc.zip"))
+    out.parent.mkdir(parents=True, exist_ok=True)
+    l = data["launcher"]
+    comps = [{"uid": "net.minecraft", "version": mc, "important": True}]
+    if loader in MMC_UID and lver:
+        comps.append({"uid": MMC_UID[loader], "version": lver})
+    skip = set(a.get("exclude", ["logs", "crash-reports", "screenshots", "backups", "instance.json", "instance.png",
+                                  core.MARKER, "bin", "disabledmods"]))
+    if not a.get("include_saves"):
+        skip.add("saves")
+    n = 0
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+        mem = l.get("maximumMemory") or l.get("requiredMemory") or 4096
+        z.writestr("instance.cfg", "InstanceType=OneSix\nname=%s\nMaxMemAlloc=%d\nOverrideMemory=true\n%s" % (
+            l["name"], int(mem), ("JvmArgs=%s\nOverrideJavaArgs=true\n" % l["javaArguments"]) if l.get("javaArguments") else ""))
+        z.writestr("mmc-pack.json", json.dumps({"components": comps, "formatVersion": 1}, indent=1))
+        for p in folder.rglob("*"):
+            rel = p.relative_to(folder)
+            if not p.is_file() or rel.parts[0] in skip:
+                continue
+            z.write(p, ".minecraft/" + rel.as_posix())
+            n += 1
+    return {"output": str(out), "files": n, "components": comps}
+
+
+# ------------------------------------------------------------------ pack updates
+
+def _origin(folder, data):
+    m = core.read_json(folder / core.MARKER) if (folder / core.MARKER).exists() else {}
+    if m.get("pack"):
+        return m["pack"]
+    l = data["launcher"]
+    if l.get("modrinthProject") and l.get("modrinthVersion"):
+        return {"source": "modrinth", "id": l["modrinthProject"]["id"], "version": l["modrinthVersion"]["id"],
+                "versionName": l["modrinthVersion"].get("version_number")}
+    if l.get("curseForgeProject") and l.get("curseForgeFile"):
+        return {"source": "curseforge", "id": l["curseForgeProject"]["id"], "version": l["curseForgeFile"]["id"],
+                "versionName": l["curseForgeFile"].get("displayName")}
+    if l.get("packId"):
+        return {"source": "atlauncher", "id": l["packId"], "version": l.get("version"), "versionName": l.get("version")}
+    return None
+
+
+def check_pack_update(a):
+    from . import platforms
+    folder, data = load_instance(a["instance"])
+    o = _origin(folder, data)
+    if not o:
+        return {"pack": None, "note": "not installed from a modpack source (custom instance): use atl_updates for its mods"}
+    mc = data["id"]
+    vs = platforms.pack_versions({"source": o["source"], "id": o["id"], "limit": 60, "minecraft": mc})
+    if o["source"] == "modrinth":
+        vs = [v for v in vs if mc in v["minecraft"]]
+    elif o["source"] == "ftb":
+        vs = [v for v in vs if v["targets"].get("minecraft") == mc]
+    elif o["source"] == "curseforge":
+        vs = [v for v in vs if mc in v["minecraft"]]
+    elif o["source"] == "atlauncher":
+        vs = [v for v in vs if v.get("minecraft") == mc]
+    latest = vs[0] if vs else None
+    newer = bool(latest) and str(latest["id"]) != str(o.get("version")) and latest.get("name", latest["id"]) != o.get("versionName")
+    return {"pack": o, "latest": latest, "updateAvailable": newer}
+
+
+KEEP_ON_UPDATE = ["saves", "options.txt", "servers.dat", "screenshots", "journeymap", "XaeroWaypoints", "XaeroWorldMap",
+                  "schematics", "backups", "logs", "crash-reports", "local"]
+
+
+def update_pack(a):
+    """Update a modpack instance: install the new version alongside, carry over worlds, settings and user-added mods,
+    then swap it in. The old version goes to the trash folder (recoverable)."""
+    from . import platforms
+    folder, data = load_instance(a["instance"])
+    core.guard_write(folder, a)
+    o = _origin(folder, data)
+    if not o:
+        raise LookupError("this instance wasn't installed from a modpack source")
+    info = check_pack_update(a)
+    target = a.get("version") or (info["latest"] or {}).get("id")
+    if not a.get("version") and not info.get("updateAvailable"):
+        return {"updated": False, "note": "already on the latest version", "pack": o}
+    tmp_name = f"{data['launcher']['name']} update {time.strftime('%H%M%S')}"
+    res = platforms.install_pack({"source": o["source"], "id": o["id"], "version": target, "name": tmp_name,
+                                  "ignore_running": a.get("ignore_running")})
+    new = Path(res["folder"])
+    moved = []
+    for item in KEEP_ON_UPDATE + list(a.get("keep", [])):
+        src = folder / item
+        if src.exists():
+            dst = new / item
+            if dst.exists():
+                shutil.rmtree(dst) if dst.is_dir() else dst.unlink()
+            shutil.move(str(src), str(dst))
+            moved.append(item)
+    _, ndata = load_instance(new.name)
+    carried = []
+    for e in mod_entries(data):
+        if e.get("userAdded") and not any(x.get("file") == e.get("file") for x in mod_entries(ndata)):
+            src = core.entry_path(folder, e)
+            if src.exists():
+                dst = core.entry_path(new, e)
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(src, dst)
+                mod_entries(ndata).append(e)
+                carried.append(e.get("name"))
+    l, nl = data["launcher"], ndata["launcher"]
+    nl["name"] = l["name"]
+    for k in ("requiredMemory", "maximumMemory", "javaArguments", "javaPath", "javaRuntimeOverride", "quickPlay", "account"):
+        if l.get(k) is not None:
+            nl[k] = l[k]
+    ndata["uuid"] = data.get("uuid", ndata.get("uuid"))
+    save_instance(new, ndata)
+    old_trash = core.move_to_trash(folder)
+    shutil.move(str(new), str(folder))
+    return {"updated": True, "from": o.get("versionName"), "to": res.get("version") or target, "keptFromOld": moved,
+            "userModsCarriedOver": carried, "oldVersionAt": str(old_trash), "install": {k: res.get(k) for k in ("failed", "manualDownloads")}}

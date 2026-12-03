@@ -18,7 +18,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from atlmcp import core, files, instances, launch, mods, packs  # noqa: E402
+from atlmcp import core, files, instances, launch, launcher_tools, mods, packs, platforms, servers  # noqa: E402
 
 PROTOCOL = "2024-11-05"
 
@@ -128,6 +128,42 @@ TOOLS = [
     ("atl_validate", "Load an instance with ATLauncher's own code (compiled from its source) to prove ATLauncher accepts it.", S(I, ["instance"]), packs.validate),
     ("atl_compat", "Compatibility check after ATLauncher updates: installed version vs the source the validator uses, validation of instances; refresh=true pulls and rebuilds the ATLauncher source first. all_instances=true also checks instances this tool did not make.",
      S({"refresh": BOOL, "all_instances": BOOL}), packs.compat),
+    # ---- every source ATLauncher uses (Modrinth, CurseForge, FTB, Technic, ATLauncher packs)
+    ("atl_search", "Search every source ATLauncher uses at once: Modrinth, CurseForge (needs CURSEFORGE_API_KEY), FTB, Technic and ATLauncher's own packs. type: modpack (default), mod, resourcepack, shader. Filter by minecraft and loader; sources limits which.",
+     S({"query": STR, "type": STR, "minecraft": STR, "loader": STR, "sources": ARR, "limit": INT, "sort": STR}), platforms.search),
+    ("atl_pack_versions", "Versions of a pack (or mod) on a source: modrinth, curseforge, ftb, technic or atlauncher, with Minecraft and loader versions.",
+     S({"source": STR, "id": STR, "limit": INT}, ["source", "id"]), platforms.pack_versions),
+    ("atl_install_pack", "Install a modpack as a new instance from source modrinth (slug/id), ftb (pack id), atlauncher (pack id or name; optional_mods), curseforge (project id; needs the key), or file (a .mrpack, CurseForge zip, or MultiMC/Prism zip path). version optional (latest release).",
+     S({"source": STR, "id": STR, "version": STR, "name": STR, "optional_mods": ARR, "memory_mb": INT, "ignore_running": BOOL}, ["source", "id"]), platforms.install_pack),
+    ("atl_add_curseforge_mods", "Add CurseForge mods by project id (needs CURSEFORGE_API_KEY): picks files for the instance's Minecraft/loader and follows required dependencies. dry_run shows the plan.",
+     S({**I, "projects": ARR, "dry_run": BOOL, **G}, ["instance", "projects"]), platforms.add_cf_mods),
+    ("atl_check_pack_update", "Is a newer version of this instance's modpack available (Modrinth, FTB, ATLauncher or CurseForge packs)?", S(I, ["instance"]), packs.check_pack_update),
+    ("atl_update_pack", "Update a modpack instance to the latest (or a given) version, keeping worlds, options, servers list, maps and user-added mods; the old version goes to the trash folder.",
+     S({**I, "version": STR, "keep": ARR, **G}, ["instance"]), packs.update_pack),
+    ("atl_export_curseforge", "Export an instance as a CurseForge modpack zip (CurseForge mods as references, others bundled).",
+     S({**I, "output": STR, "version": STR, "author": STR, "include": ARR}, ["instance"]), packs.export_curseforge),
+    ("atl_export_multimc", "Export an instance as a MultiMC / Prism Launcher zip.", S({**I, "output": STR, "include_saves": BOOL, "exclude": ARR}, ["instance"]), packs.export_multimc),
+    # ---- servers (ATLauncher's Servers tab)
+    ("atl_list_servers", "List servers in ATLauncher's servers folder.", S(), servers.list_servers),
+    ("atl_create_server", "Create a dedicated server (shows in ATLauncher's Servers tab) from an instance (its loader, server-side mods and configs) or from minecraft/loader. accept_eula only when the user explicitly agreed to the Minecraft EULA.",
+     S({"instance": STR, "name": STR, "minecraft": STR, "loader": STR, "loader_version": STR, "memory_mb": INT, "port": INT,
+        "online_mode": BOOL, "copy": ARR, "accept_eula": BOOL}), servers.create_server),
+    ("atl_server_eula", "Record that the user agreed to the Minecraft EULA for a server (user_agreed=true only when they said so).",
+     S({"server": STR, "user_agreed": BOOL}, ["server"]), servers.server_eula),
+    ("atl_start_server", "Start a server and wait until it's ready.", S({"server": STR, "timeout": NUM}, ["server"]), servers.start_server),
+    ("atl_server_command", "Send a console command to a running server (e.g. op, whitelist add, say) and return its output.",
+     S({"server": STR, "command": STR, "wait": NUM}, ["server", "command"]), servers.server_command),
+    ("atl_stop_server", "Stop a running server cleanly.", S({"server": STR}, ["server"]), servers.stop_server),
+    ("atl_server_files", "List, read (tail) or write a server's files: server.properties, configs, logs/latest.log.",
+     S({"server": STR, "path": STR, "write": STR, "tail_chars": INT}, ["server"]), servers.server_files),
+    # ---- launcher tools
+    ("atl_runtimes", "List Mojang Java runtimes installed in ATLauncher and available; install=<component> downloads one (e.g. java-runtime-delta).",
+     S({"install": STR, "ignore_running": BOOL}), launcher_tools.runtimes),
+    ("atl_open_folder", "Open an instance, server, or ATLauncher folder in Windows Explorer for the user.",
+     S({"instance": STR, "server": STR, "path": STR, "sub": STR}), launcher_tools.open_folder),
+    ("atl_clear_logs", "Delete old log files (default older than 7 days) for ATLauncher or an instance.",
+     S({"instance": STR, "older_than_days": NUM, "crash_reports": BOOL, **G}), launcher_tools.clear_logs),
+    ("atl_network_check", "Check every service the launcher and this tool use (Modrinth, CurseForge, FTB, Technic, ATLauncher CDN, Mojang, loader mavens).", S(), launcher_tools.network_check),
 ]
 TOOL_MAP = {t[0]: t for t in TOOLS}
 
@@ -137,7 +173,7 @@ def handle(msg):
     mid = msg.get("id")
     if method == "initialize":
         return {"protocolVersion": msg.get("params", {}).get("protocolVersion", PROTOCOL),
-                "capabilities": {"tools": {}}, "serverInfo": {"name": "atlauncher-modpack", "version": "0.3.0"}}
+                "capabilities": {"tools": {}}, "serverInfo": {"name": "atlauncher-modpack", "version": "0.4.0"}}
     if method == "ping":
         return {}
     if method == "tools/list":

@@ -22,7 +22,9 @@ BRIDGE_DIST = core.TESTBRIDGE_DIR / "dist" if core.TESTBRIDGE_DIR else None
 BRIDGE_JARS = {("1.21.1", "neoforge"): "testbridge-neoforge-1.21.1.jar",
                ("1.20.1", "forge"): "testbridge-forge-1.20.1.jar"}
 BRIDGE_NAME = "zz-claude-testbridge.jar"
-BRIDGE_STATE = Path.home() / ".mc-testbridge.json"
+# Bridge connection file for games this process launches. Per process, so a client started by one Claude session
+# is never driven or stopped by another (the bridge mod writes wherever TESTBRIDGE_STATE_FILE points).
+BRIDGE_STATE = Path.home() / ".mc-testbridge" / ("atl-%d.json" % os.getpid())
 
 
 def _state():
@@ -215,6 +217,7 @@ def _bridge_client():
         raise LookupError("MC_TESTBRIDGE_DIR is not set")
     sys.path.insert(0, str(core.TESTBRIDGE_DIR / "mcp"))
     import minecraft_mcp as mm
+    mm.STATE_FILE = BRIDGE_STATE  # only ever talk to the game this process launched
     return mm
 
 
@@ -248,6 +251,7 @@ def launch_offline(a):
     if bridge:
         (folder / "mods").mkdir(exist_ok=True)
         shutil.copy2(bj, folder / "mods" / BRIDGE_NAME)
+        BRIDGE_STATE.parent.mkdir(exist_ok=True)
         BRIDGE_STATE.unlink(missing_ok=True)
     cmd, missing = build_command(folder, data, a.get("username", "Player"), memory=a.get("memory_mb"))
     if missing:
@@ -258,6 +262,7 @@ def launch_offline(a):
     logf = open(folder / "logs" / "claude-launch.log", "w", encoding="utf-8", errors="replace")
     started_at = time.time()
     proc = subprocess.Popen(cmd, cwd=folder, stdout=logf, stderr=subprocess.STDOUT,
+                            env={**os.environ, "TESTBRIDGE_STATE_FILE": str(BRIDGE_STATE)},
                             creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0))
     st[folder.name] = {"pid": proc.pid, "bridge": bridge, "started": started_at}
     _save_state(st)
@@ -383,31 +388,39 @@ def test_run(a):
         w = r.get("wait") or {}
         if r.get("started") and w.get("ready") and r.get("bridge") and a.get("world", True):
             try:
-                _bridge_call("/click", {"text": "Continue"})
-            except Exception:
-                pass
-            res = _bridge_call("/world/create", {"name": "claude-smoke-test", "flat": False})
-            t0 = time.time()
-            in_world = False
-            while time.time() - t0 < float(a.get("world_timeout", 300)):
-                if not _alive(r["pid"]):
-                    break
-                s = _bridge_call("/state")
-                if s.get("inWorld") and not s.get("loading"):
-                    in_world = True
-                    break
-                time.sleep(3)
-            report["world"] = {"loaded": in_world, "seconds": round(time.time() - t0)}
-            if in_world:
-                time.sleep(10)
-                report["world"]["state"] = _bridge_call("/state")
-                if a.get("screenshot", True):
-                    shot = core.ATL_DIR / "temp" / f"claude-{folder.name}-smoke.png"
-                    shot.write_bytes(_bridge_call_raw("/screenshot"))
-                    report["world"]["screenshot"] = str(shot)
-                if not a.get("keep_world"):
-                    _bridge_call("/world/leave")
-                    time.sleep(5)
+                time.sleep(float(a.get("settle", 10)))  # big packs keep the game busy right after the title screen
+                try:
+                    _bridge_call("/click", {"text": "Continue"})
+                except Exception:
+                    pass
+                res = _patient("/world/create", {"name": "claude-smoke-test", "flat": False})
+                t0 = time.time()
+                in_world = False
+                while time.time() - t0 < float(a.get("world_timeout", 300)):
+                    if not _alive(r["pid"]):
+                        break
+                    try:
+                        s = _bridge_call("/state")
+                    except Exception:
+                        time.sleep(3)  # the game is busy (loading/generating); the bridge answers again shortly
+                        continue
+                    if s.get("inWorld") and not s.get("loading"):
+                        in_world = True
+                        break
+                    time.sleep(3)
+                report["world"] = {"loaded": in_world, "seconds": round(time.time() - t0)}
+                if in_world:
+                    time.sleep(10)
+                    report["world"]["state"] = _patient("/state")
+                    if a.get("screenshot", True):
+                        shot = core.ATL_DIR / "temp" / f"claude-{folder.name}-smoke.png"
+                        shot.write_bytes(_bridge_call_raw("/screenshot"))
+                        report["world"]["screenshot"] = str(shot)
+                    if not a.get("keep_world"):
+                        _patient("/world/leave")
+                        time.sleep(5)
+            except Exception as e:
+                report["worldError"] = f"{type(e).__name__}: {e}"
         report["errors"] = _failure_info(folder, r.get("startedAt", time.time() - 3600)).get("logErrors", [])
     finally:
         if not a.get("keep_running"):
@@ -416,10 +429,24 @@ def test_run(a):
                 wd = folder / "saves" / "claude-smoke-test"
                 if wd.exists():
                     shutil.rmtree(wd, ignore_errors=True)
-    ok = bool(r.get("started") and (r.get("wait") or {}).get("ready") and
+    ok = bool(r.get("started") and (r.get("wait") or {}).get("ready") and not report.get("worldError") and
               (not report.get("world") or report["world"]["loaded"]))
     report["ok"] = ok
     return report
+
+
+def _patient(path, body=None, tries=10):
+    """Call the bridge, retrying while the game is too busy to answer (TimeoutException from the render thread)."""
+    last = None
+    for _ in range(tries):
+        try:
+            return _bridge_call(path, body)
+        except Exception as e:
+            last = e
+            if "Timeout" not in str(e):
+                raise
+            time.sleep(5)
+    raise last
 
 
 def _bridge_call_raw(path):

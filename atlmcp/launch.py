@@ -221,8 +221,8 @@ def _bridge_client():
     return mm
 
 
-def _bridge_call(path, body=None):
-    return _bridge_client().call(path, body)
+def _bridge_call(path, body=None, timeout=40):
+    return _bridge_client().call(path, body, timeout=timeout)
 
 
 # ------------------------------------------------------------------ tools
@@ -399,7 +399,11 @@ def test_run(a):
                     _bridge_call("/click", {"text": "Continue"})
                 except Exception:
                     pass
-                res = _patient("/world/create", {"name": "claude-smoke-test", "flat": False})
+                # flat=False makes the bridge use the Create World screen's default type (e.g. TFC's tfc:overworld)
+                body = {"name": "claude-smoke-test", "flat": False}
+                if a.get("preset"):
+                    body["preset"] = a["preset"]
+                res = _patient("/world/create", body, tries=3, timeout=180)
                 t0 = time.time()
                 in_world = False
                 while time.time() - t0 < float(a.get("world_timeout", 300)):
@@ -414,7 +418,8 @@ def test_run(a):
                         in_world = True
                         break
                     time.sleep(3)
-                report["world"] = {"loaded": in_world, "seconds": round(time.time() - t0)}
+                report["world"] = {"loaded": in_world, "seconds": round(time.time() - t0),
+                                   "preset": (res or {}).get("preset"), "presetSource": (res or {}).get("presetSource")}
                 if in_world:
                     time.sleep(10)
                     report["world"]["state"] = _patient("/state")
@@ -441,12 +446,12 @@ def test_run(a):
     return report
 
 
-def _patient(path, body=None, tries=10):
+def _patient(path, body=None, tries=10, timeout=40):
     """Call the bridge, retrying while the game is too busy to answer (TimeoutException from the render thread)."""
     last = None
     for _ in range(tries):
         try:
-            return _bridge_call(path, body)
+            return _bridge_call(path, body, timeout=timeout)
         except Exception as e:
             last = e
             if "Timeout" not in str(e):

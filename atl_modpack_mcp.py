@@ -111,7 +111,7 @@ TOOLS = [
     ("atl_launch_offline", "Launch an instance offline (no account) for testing, with the Claude test bridge when available (then the minecraft MCP's mc_* tools drive it). Waits for the title screen or a crash.",
      S({**I, "bridge": BOOL, "wait": BOOL, "timeout": NUM, "memory_mb": INT, "username": STR, "repair": BOOL, "allow_unmanaged": BOOL}, ["instance"]), launch.launch_offline),
     ("atl_test_run", "Smoke test an instance: offline launch -> title screen -> create and load a world -> screenshot -> collect errors -> stop. Cleans up the test world and bridge.",
-     S({**I, "bridge": BOOL, "world": BOOL, "timeout": NUM, "world_timeout": NUM, "keep_running": BOOL, "keep_world": BOOL,
+     S({**I, "bridge": BOOL, "world": BOOL, "preset": STR, "timeout": NUM, "world_timeout": NUM, "keep_running": BOOL, "keep_world": BOOL,
         "screenshot": BOOL, "memory_mb": INT, "allow_unmanaged": BOOL}, ["instance"]), launch.test_run),
     ("atl_launch_status", "Instances started by atl_launch_offline and whether they are still running.", S(), launch.status),
     ("atl_stop", "Stop an offline-launched instance and remove the test bridge from it.", S(I, ["instance"]), launch.stop),
